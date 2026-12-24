@@ -1,55 +1,32 @@
-"""
-Copyright (C) 2019 Remington Creative
+# SPDX-FileCopyrightText: 2019 Remington Creative
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Part of Atomic Data Manager. Modified in 2026 for Blender 5.2+ (see README.md).
 
-This file is part of Atomic Data Manager.
+"""User interface."""
 
-Atomic Data Manager is free software: you can redistribute
-it and/or modify it under the terms of the GNU General Public License
-as published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
+from . import preferences_ui
+from . import main_panel_ui
+from . import stats_panel_ui
+from . import inspect_ui
+from . import missing_file_ui
+from . import pie_menu_ui
 
-Atomic Data Manager is distributed in the hope that it will
-be useful, but WITHOUT ANY WARRANTY; without even the implied warranty
-of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-General Public License for more details.
-
-You should have received a copy of the GNU General Public License along
-with Atomic Data Manager.  If not, see <https://www.gnu.org/licenses/>.
-
----
-
-This file handles the registration of the atomic_data_manager.ui package
-
-"""
-
-from atomic_data_manager.ui import main_panel_ui
-from atomic_data_manager.ui import stats_panel_ui
-from atomic_data_manager.ui import inspect_ui
-from atomic_data_manager.ui import missing_file_ui
-from atomic_data_manager.ui import missing_file_ui
-from atomic_data_manager.ui import pie_menu_ui
-from atomic_data_manager.ui import preferences_ui
-from atomic_data_manager.ui import support_me_ui
+modules = (
+    preferences_ui,
+    main_panel_ui,
+    stats_panel_ui,
+    inspect_ui,
+    missing_file_ui,
+    pie_menu_ui,
+)
 
 
 def register():
-    # register preferences first so we can access variables in config.py
-    preferences_ui.register()
-
-    # register everything else
-    main_panel_ui.register()
-    stats_panel_ui.register()
-    inspect_ui.register()
-    missing_file_ui.register()
-    pie_menu_ui.register()
-    support_me_ui.register()
+    for module in modules:
+        module.register()
 
 
 def unregister():
-    main_panel_ui.unregister()
-    stats_panel_ui.unregister()
-    inspect_ui.unregister()
-    missing_file_ui.unregister()
-    pie_menu_ui.unregister()
-    preferences_ui.unregister()
-    support_me_ui.unregister()
+    for module in reversed(modules):
+        module.unregister()

@@ -1,70 +1,67 @@
-"""
-Copyright (C) 2019 Remington Creative
+# SPDX-FileCopyrightText: 2019 Remington Creative
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Part of Atomic Data Manager. Modified in 2026 for Blender 5.2+ (see README.md).
 
-This file is part of Atomic Data Manager.
+"""Detection of missing external files."""
 
-Atomic Data Manager is free software: you can redistribute
-it and/or modify it under the terms of the GNU General Public License
-as published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-Atomic Data Manager is distributed in the hope that it will
-be useful, but WITHOUT ANY WARRANTY; without even the implied warranty
-of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-General Public License for more details.
-
-You should have received a copy of the GNU General Public License along
-with Atomic Data Manager.  If not, see <https://www.gnu.org/licenses/>.
-
----
-
-This file contains functions that detect missing files in the Blender
-project.
-
-"""
+import glob
+import os
+import re
 
 import bpy
-import os
+
+from .. import data
+
+FILE_SOURCES = {'FILE', 'SEQUENCE', 'MOVIE', 'TILED'}
 
 
-def get_missing(data):
-    # returns a list of keys of unpacked data-blocks with non-existent
-    # filepaths
+def uses_file(image):
+    """True if the image is loaded from an external file."""
+    return image.source in FILE_SOURCES \
+        and bool(image.filepath) \
+        and not image.packed_files \
+        and not data.is_reserved(image)
 
-    missing = []
 
-    # list of keys that should not be flagged
-    do_not_flag = ["Render Result", "Viewer Node", "D-NOISE Export"]
+def image_path(image):
+    return os.path.normpath(
+        bpy.path.abspath(image.filepath, library=image.library))
 
-    for datablock in data:
 
-        # the absolute path to our data-block
-        abspath = bpy.path.abspath(datablock.filepath)
+def _image_exists(image):
+    path = image_path(image)
+    if os.path.isfile(path):
+        return True
 
-        # if data-block is not packed and has an invalid filepath
-        if not datablock.packed_files and not os.path.isfile(abspath):
-
-            # if data-block is not in our do not flag list
-            # append it to the missing data list
-            if datablock.name not in do_not_flag:
-                missing.append(datablock.name)
-
-        # if data-block is packed but it does not have a filepath
-        elif datablock.packed_files and not abspath:
-
-            # if data-block is not in our do not flag list
-            # append it to the missing data list
-            if datablock.name not in do_not_flag:
-                missing.append(datablock.name)
-
-    return missing
+    # tiles and frames are one file each: any of them will do
+    folder, name = os.path.split(path)
+    pattern = glob.escape(name)
+    if image.source == 'TILED':
+        pattern = pattern.replace("<UDIM>", "[0-9]" * 4) \
+            .replace("<UVTILE>", "u*_v*")
+    elif image.source == 'SEQUENCE':
+        # the last number of the name is the frame
+        pattern = re.sub(
+            r"\d+(?=\D*$)", lambda m: "[0-9]" * len(m.group()), pattern)
+    else:
+        return False
+    return any(
+        os.path.isfile(match)
+        for match in glob.iglob(os.path.join(glob.escape(folder), pattern)))
 
 
 def images():
-    # returns a list of keys of images with a non-existent filepath
-    return get_missing(bpy.data.images)
+    """Images whose file doesn't exist."""
+    return [image for image in bpy.data.images
+            if uses_file(image) and not _image_exists(image)]
 
 
 def libraries():
-    # returns a list of keys of libraries with a non-existent filepath
-    return get_missing(bpy.data.libraries)
+    """Libraries whose file doesn't exist."""
+    return [
+        library for library in bpy.data.libraries
+        # packed libraries don't need their file
+        if not library.packed_file and not library.is_archive
+        and not os.path.isfile(bpy.path.abspath(library.filepath))
+    ]

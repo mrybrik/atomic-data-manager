@@ -1,50 +1,25 @@
-"""
-Copyright (C) 2019 Remington Creative
+# SPDX-FileCopyrightText: 2019 Remington Creative
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Part of Atomic Data Manager. Modified in 2026 for Blender 5.2+ (see README.md).
 
-This file is part of Atomic Data Manager.
+"""Miscellaneous statistics."""
 
-Atomic Data Manager is free software: you can redistribute
-it and/or modify it under the terms of the GNU General Public License
-as published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-Atomic Data Manager is distributed in the hope that it will
-be useful, but WITHOUT ANY WARRANTY; without even the implied warranty
-of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-General Public License for more details.
-
-You should have received a copy of the GNU General Public License along
-with Atomic Data Manager.  If not, see <https://www.gnu.org/licenses/>.
-
----
-
-This file contains miscellaneous statistics functions.
-
-"""
+import os
 
 import bpy
-import os
 
 
 def blend_size():
-    # returns the size of the current Blender file as a string
+    """Return the size of the current blend file as text."""
+    try:
+        size = os.path.getsize(bpy.data.filepath)
+    except OSError:
+        # not saved yet, or the file is gone
+        return "No Data!"
 
-    filepath = bpy.data.filepath
-    size_bytes = os.stat(filepath).st_size if filepath != '' else -1
-
-    kilobyte = 1024  # bytes
-    megabyte = 1048576  # bytes
-    gigabyte = 1073741824  # bytes
-
-    if 0 <= size_bytes < kilobyte:
-        size_scaled = "{:.1f} B".format(size_bytes)
-    elif kilobyte <= size_bytes < megabyte:
-        size_scaled = "{:.1f} KB".format(size_bytes / kilobyte)
-    elif megabyte <= size_bytes < gigabyte:
-        size_scaled = "{:.1f} MB".format(size_bytes / megabyte)
-    elif size_bytes >= gigabyte:
-        size_scaled = "{:.1f} GB".format(size_bytes / gigabyte)
-    else:
-        size_scaled = "No Data!"
-
-    return size_scaled
+    for unit in ("B", "KB", "MB"):
+        if size < 1024:
+            return "{:.1f} {}".format(size, unit)
+        size /= 1024
+    return "{:.1f} GB".format(size)

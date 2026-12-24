@@ -1,44 +1,38 @@
-"""
-Copyright (C) 2019 Remington Creative
+# SPDX-FileCopyrightText: 2019 Remington Creative
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Part of Atomic Data Manager. Modified in 2026 for Blender 5.2+ (see README.md).
 
-This file is part of Atomic Data Manager.
+"""Access to the add-on preferences.
 
-Atomic Data Manager is free software: you can redistribute
-it and/or modify it under the terms of the GNU General Public License
-as published by the Free Software Foundation, either version 3 of the
-License, or (at your option) any later version.
-
-Atomic Data Manager is distributed in the hope that it will
-be useful, but WITHOUT ANY WARRANTY; without even the implied warranty
-of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
-General Public License for more details.
-
-You should have received a copy of the GNU General Public License along
-with Atomic Data Manager.  If not, see <https://www.gnu.org/licenses/>.
-
----
-
-This file contains global copies of Atomic's preferences so that they
-can be easily access throughout the add-on.
-
-NOTE:
-Changing the values of these variables will NOT change the values in the
-Atomic's preferences. If you want to change a setting, change it in
-Blender, not in here.
-
+The preferences are read directly instead of being mirrored in module
+variables, so a change always applies immediately.
 """
 
-# visible atomic preferences
-enable_missing_file_warning = True
-enable_support_me_popup = True
-include_fake_users = False
-enable_pie_menu_ui = True
+import bpy
 
-# hidden atomic preferences
-pie_menu_type = "D"
-pie_menu_alt = False
-pie_menu_any = False
-pie_menu_ctrl = False
-pie_menu_oskey = False
-pie_menu_shift = False
-last_popup_day = 0
+ADDON_ID = __package__
+
+
+def get(name, default):
+    """Return a preference, or the default if the add-on isn't enabled."""
+    addon = bpy.context.preferences.addons.get(ADDON_ID)
+    if addon is None or addon.preferences is None:
+        return default
+    return getattr(addon.preferences, name, default)
+
+
+def include_fake_users():
+    return get("include_fake_users", False)
+
+
+def enable_missing_file_warning():
+    return get("enable_missing_file_warning", True)
+
+
+def enable_pie_menu_ui():
+    return get("enable_pie_menu_ui", True)
+
+
+def render_thumbnails():
+    return get("render_thumbnails", True)

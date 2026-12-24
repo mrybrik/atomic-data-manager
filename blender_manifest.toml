@@ -1,0 +1,19 @@
+schema_version = "1.0.0"
+
+id = "atomic_data_manager"
+version = "1.2.1"
+name = "Atomic Data Manager"
+tagline = "Find, inspect and clean unused data and missing files"
+maintainer = "mrybrik & Claude"
+type = "add-on"
+
+website = "https://github.com/grantwilk/atomic-data-manager"
+tags = ["Scene", "Material", "System"]
+
+blender_version_min = "5.2.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+copyright = ["2019 Remington Creative", "2026 mrybrik"]
+
+[permissions]
+files = "Locate, reload and relink missing images and libraries"
