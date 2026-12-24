@@ -1,0 +1,31 @@
+# The structure of the Atomic Data Manager documentation on docs.mrybrik.com.
+#
+# This file decides which pages the guide has and in what order:
+#   - add a page:   create docs/<slug>.md, then list <slug> under a section
+#   - move a page:  move its line (within or between sections)
+# A page's title is the "# heading" on its first line. Its address is its slug,
+# e.g. docs.mrybrik.com/atomic-data-manager/data-viewer/.
+
+project: Atomic Data Manager
+slug: atomic-data-manager
+description: Find, inspect and remove unused data in Blender projects
+
+sections:
+  - title: Getting Started
+    pages:
+      - introduction
+      - installation
+      - quick-start
+
+  - title: User Guide
+    pages:
+      - data-viewer
+      - drag-and-drop
+      - clean-a-project
+      - missing-files
+      - preferences
+
+  - title: Help
+    pages:
+      - troubleshooting-faq
+      - changelog
