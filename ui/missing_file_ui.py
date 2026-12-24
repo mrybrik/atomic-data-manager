@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2019 Remington Creative
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Part of Atomic Data Manager. Modified in 2026 for Blender 5.2+ (see README.md).
+# Part of Atomic Data Manager. Modified in 2026 for Blender 5.2+ (see CHANGELOG.md).
 
 """The missing file dialog and its automatic display after loading."""
 

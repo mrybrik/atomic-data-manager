@@ -17,3 +17,6 @@ copyright = ["2019 Remington Creative", "2026 mrybrik"]
 
 [permissions]
 files = "Locate, reload and relink missing images and libraries"
+
+[build]
+paths_exclude_pattern = ["__pycache__/", "/.git/", "/.gitignore", "/*.zip", "/docs/"]
