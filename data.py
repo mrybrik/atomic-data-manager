@@ -51,7 +51,14 @@ CATEGORIES = (
              'WORLD', ("World",)),
 )
 
-BY_KEY = {category.key: category for category in CATEGORIES}
+# Only the viewer manages these: nuking them would remove all mesh objects.
+MESHES = Category("meshes", "mesh", "Meshes", 'MESH_DATA', 'MESH_DATA',
+                  ("Mesh", "Circle", "Cone", "Cube", "Cylinder", "Grid",
+                   "Icosphere", "Plane", "Sphere", "Suzanne", "Torus"))
+VIEWER_CATEGORIES = tuple(sorted(
+    CATEGORIES + (MESHES,), key=lambda category: category.label))
+
+BY_KEY = {category.key: category for category in VIEWER_CATEGORIES}
 BY_ENUM = {category.enum: category for category in CATEGORIES}
 
 # (identifier, label, icon) of the modes of the statistics panel

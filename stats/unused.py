@@ -77,6 +77,44 @@ def _unused_collections(user_map, include_fake_users):
     ]
 
 
+def _unused_items(candidates, user_map):
+    """Return the candidates that nothing but other candidates use.
+
+    Follows the users of the candidates only, so the time it takes depends on
+    their number and not on the size of the project.
+    """
+    used = {item for item in _images_in_editors() if item in candidates}
+    uses = defaultdict(list)  # {user that may be unused: what it uses}
+    pending = list(candidates)
+    seen = set(candidates)
+
+    while pending:
+        item = pending.pop()
+        users = user_map.get(item, ())
+        if item in candidates and _has_hidden_user(item, users):
+            used.add(item)
+        for user in users:
+            # object data with a fake user stays, whatever the preference
+            if user in candidates or (
+                    user.id_type in OBJECT_DATA_TYPES
+                    and not is_protected(user, include_fake_users=False)):
+                uses[user].append(item)
+                if user not in seen:
+                    seen.add(user)
+                    pending.append(user)
+            else:
+                used.add(item)
+
+    # what is used by something that is used, is used too
+    pending = list(used)
+    while pending:
+        for item in uses.get(pending.pop(), ()):
+            if item not in used:
+                used.add(item)
+                pending.append(item)
+    return candidates - used
+
+
 def find_unused(categories=data.CATEGORIES, user_map=None):
     """Return {category key: [unused data-blocks]}.
 
@@ -88,48 +126,16 @@ def find_unused(categories=data.CATEGORIES, user_map=None):
     include_fake_users = config.include_fake_users()
     if user_map is None:
         user_map = bpy.data.user_map()
-    result = {}
 
-    candidates = set()
-    for category in categories:
-        if category.key == "collections":
-            result[category.key] = _unused_collections(
-                user_map, include_fake_users)
-        else:
-            candidates.update(
-                item for item in category.data
-                if not is_protected(item, include_fake_users))
-
-    # invert the map and find the data-blocks to start from
-    uses = defaultdict(set)
-    pending = [
-        image for image in _images_in_editors() if image in candidates]
-    for datablock, users in user_map.items():
-        for user in users:
-            uses[user].add(datablock)
-        if datablock in candidates:
-            if _has_hidden_user(datablock, users):
-                pending.append(datablock)
-        elif datablock.id_type not in OBJECT_DATA_TYPES \
-                or is_protected(datablock, include_fake_users=False):
-            # object data with a fake user stays, whatever the preference
-            pending.append(datablock)
-
-    # everything that can be reached from there is used
-    used = set(pending)
-    while pending:
-        for datablock in uses[pending.pop()]:
-            if datablock not in used:
-                used.add(datablock)
-                pending.append(datablock)
-
-    for category in categories:
-        if category.key != "collections":
-            result[category.key] = [
-                item for item in category.data
-                if item in candidates and item not in used]
-
-    return result
+    unused = _unused_items({
+        item for category in categories if category.key != "collections"
+        for item in category.data
+        if not is_protected(item, include_fake_users)}, user_map)
+    return {
+        category.key: _unused_collections(user_map, include_fake_users)
+        if category.key == "collections"
+        else [item for item in category.data if item in unused]
+        for category in categories}
 
 
 def count_shallow(category):

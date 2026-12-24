@@ -50,6 +50,9 @@ _SECTIONS = {
         ("Objects", 'OBJECT', None),
         ("Node Groups", 'NODETREE', 'NODETREE'),
     ),
+    "meshes": (
+        ("Objects", 'OBJECT', None),
+    ),
     "node_groups": (
         ("Compositors", 'COMPOSITOR', 'NODE_COMPOSITING'),
         ("Materials", 'MATERIAL', 'MATERIAL'),
@@ -74,9 +77,10 @@ _SECTIONS = {
 }
 
 
-def all_users(datablock):
+def all_users(datablock, user_map=None):
     """Return {user: section type} of direct and indirect users."""
-    user_map = bpy.data.user_map()
+    if user_map is None:
+        user_map = bpy.data.user_map()
     found = {}
     pending = [datablock]
 
@@ -103,12 +107,13 @@ def all_users(datablock):
     }
 
 
-def using_objects(datablock):
-    """Objects that use a data-block directly or indirectly."""
+def using_objects(datablocks):
+    """Objects that use any of the data-blocks directly or indirectly."""
+    user_map = bpy.data.user_map()
     # an image is used by an object through its materials
-    pending, seen, objects = [datablock], set(), set()
+    pending, seen, objects = list(datablocks), set(), set()
     while pending:
-        for user, kind in all_users(pending.pop()).items():
+        for user, kind in all_users(pending.pop(), user_map).items():
             if user in seen:
                 continue
             seen.add(user)

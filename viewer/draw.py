@@ -6,12 +6,13 @@
 import os
 import struct
 import zlib
+from functools import lru_cache
 
 import blf
 import bpy
 import gpu
 import numpy
-from gpu_extras.batch import batch_for_shader
+from mathutils import Matrix
 
 ICONS = (
     "collections", "images", "lights", "materials",
@@ -21,12 +22,12 @@ ICONS = (
     "grid", "list", "refresh", "broom",
     "import", "warning", "link", "asset",
     "atom", "users", "close", "sort",
-    "sidebar", "check", "empty", "more",
+    "sidebar", "check", "empty", "meshes",
 )
 _ICON_COLUMNS, _ICON_ROWS = 8, 4
 
 # How the shader fills a shape
-RECT, SPHERE, SKY, PICTURE, MASK = range(5)
+RECT, SPHERE, SKY, PICTURE, ICON, TEXT = range(6)
 
 _FRAGMENT = """
 void main()
@@ -64,8 +65,10 @@ void main()
     color = texture(image, (uv - 0.5) * source.zw + source.xy) * fill;
   }
   else if (mode == 4) {
-    /* An icon of the atlas. */
-    color.a *= texture(image, source.xy + uv * source.zw).r;
+    color.a *= texture(icons, source.xy + uv * source.zw).r;
+  }
+  else if (mode == 5) {
+    color.a *= texture(glyphs, source.xy + uv * source.zw).r;
   }
 
   if (params.y > 0.0) {
@@ -84,17 +87,26 @@ void main()
 _VERTEX = """
 void main()
 {
-  uv = pos;
-  gl_Position = mvp * vec4(rect.xy + pos * rect.zw, 0.0, 1.0);
+  uv = corner;
+  rect = in_rect;
+  fill = in_fill;
+  source = in_source;
+  params = in_params;
+  gl_Position = mvp * vec4(in_rect.xy + corner * in_rect.zw, 0.0, 1.0);
 }
 """
+
+# two triangles
+_CORNERS = numpy.array(
+    ((0, 0), (1, 0), (0, 1), (0, 1), (1, 0), (1, 1)), numpy.float32)
 
 
 class _Resources:
     shader = None
-    batch = None
+    format = None
     icons = None
     blank = None
+    glyphs = None
 
 
 _res = _Resources()
@@ -133,126 +145,272 @@ def _prepare():
     interface = gpu.types.GPUStageInterfaceInfo("atomic_viewer")
     interface.smooth('VEC2', "uv")
     info = gpu.types.GPUShaderCreateInfo()
-    # 128 bytes, the most that is available everywhere
     info.push_constant('MAT4', "mvp")
-    info.push_constant('VEC4', "rect")    # x, y, width, height
-    info.push_constant('VEC4', "fill")
-    info.push_constant('VEC4', "source")  # part of the image, or border color
-    info.push_constant('VEC4', "params")  # radius, border width, mode
     info.sampler(0, 'FLOAT_2D', "image")
-    info.vertex_in(0, 'VEC2', "pos")
+    info.sampler(1, 'FLOAT_2D', "icons")
+    info.sampler(2, 'FLOAT_2D', "glyphs")
+    info.vertex_in(0, 'VEC2', "corner")
+    _res.format = gpu.types.GPUVertFormat()
+    _res.format.attr_add(
+        id="corner", comp_type='F32', len=2, fetch_mode='FLOAT')
+    for index, name in enumerate(_ATTRIBUTES):
+        interface.flat('VEC4', name)
+        info.vertex_in(index + 1, 'VEC4', "in_" + name)
+        _res.format.attr_add(
+            id="in_" + name, comp_type='F32', len=4, fetch_mode='FLOAT')
     info.vertex_out(interface)
     info.fragment_out(0, 'VEC4', "frag_color")
     info.vertex_source(_VERTEX)
     info.fragment_source(_FRAGMENT)
     _res.shader = gpu.shader.create_from_info(info)
-    _res.batch = batch_for_shader(
-        _res.shader, 'TRI_STRIP', {"pos": ((0, 0), (1, 0), (0, 1), (1, 1))})
     _res.icons = make_texture(_read_atlas())
     _res.blank = make_texture(numpy.ones((1, 1, 4)))
+    _res.glyphs = _Glyphs()
 
 
 def free():
-    _res.shader = _res.batch = _res.icons = _res.blank = None
+    _res.__dict__.clear()
+
+
+# -- recording -------------------------------------------------------------
+
+# rect:   x, y, width, height
+# fill:   color
+# source: part of the texture, or color of the border
+# params: radius, border width, mode
+_ATTRIBUTES = ("rect", "fill", "source", "params")
+
+_shapes = []   # 16 numbers for each shape, in the order of drawing
+_batches = []  # [index of the first shape, picture, scissor rectangle]
 
 
 def begin():
+    """Start to record a frame. Nothing is drawn until end()."""
     _prepare()
-    gpu.state.blend_set('ALPHA')
-    _res.shader.bind()
-    _res.mvp = gpu.matrix.get_projection_matrix() \
-        @ gpu.matrix.get_model_view_matrix()
+    _shapes.clear()
+    _batches.clear()
+    _batches.append((0, None, None))
+    _res.glyphs.begin()
 
 
-def _draw(rect, fill, source, radius, border, mode, texture):
+def end():
+    """Draw everything that was recorded, with as few draw calls as possible.
+
+    Each call has a high cost, no matter how small the shape is. So there is
+    only one, plus one for each picture.
+    """
+    viewport = gpu.state.viewport_get()
+    if _res.glyphs.update():
+        # drawing to a texture changes the state of the GPU
+        gpu.state.viewport_set(*viewport)
+
+    count = len(_shapes) // 16
+    shapes = numpy.array(_shapes, numpy.float32).reshape(count, 4, 4)
+    vertices = gpu.types.GPUVertBuf(_res.format, count * 6)
+    vertices.attr_fill("corner", numpy.tile(_CORNERS, (count, 1)))
+    for index, name in enumerate(_ATTRIBUTES):
+        vertices.attr_fill(
+            "in_" + name, numpy.repeat(shapes[:, index], 6, axis=0))
+    batch = gpu.types.GPUBatch(type='TRIS', buf=vertices)
+
     shader = _res.shader
     shader.bind()
-    gpu.state.blend_set('ALPHA')  # drawing text changes it
-    shader.uniform_float("mvp", _res.mvp)
-    shader.uniform_float("rect", rect)
-    shader.uniform_float("fill", fill)
-    shader.uniform_float("source", source)
-    shader.uniform_float("params", (radius, border, mode, 0.0))
-    shader.uniform_sampler("image", texture or _res.blank)
-    _res.batch.draw(shader)
+    gpu.state.blend_set('ALPHA')
+    shader.uniform_float("mvp", gpu.matrix.get_projection_matrix()
+                         @ gpu.matrix.get_model_view_matrix())
+    shader.uniform_sampler("icons", _res.icons)
+    shader.uniform_sampler("glyphs", _res.glyphs.texture)
+
+    limits = [start for start, _picture, _clip in _batches[1:]] + [count]
+    for (start, texture, clip), stop in zip(_batches, limits):
+        if start == stop:
+            continue
+        gpu.state.scissor_set(*(clip or (0, 0, viewport[2], viewport[3])))
+        shader.uniform_sampler("image", texture or _res.blank)
+        batch.draw_range(
+            shader, elem_start=start * 6, elem_count=(stop - start) * 6)
+    gpu.state.scissor_set(0, 0, viewport[2], viewport[3])
+
+
+def clip(rect=None):
+    """Limit what follows to a part of the region, or to all of it."""
+    if rect:
+        x, y, width, height = rect
+        rect = (int(x), int(y), max(int(width), 1), max(int(height), 1))
+    _batches.append((len(_shapes) // 16, None, rect))
 
 
 def shape(rect, fill, radius=0.0, border=None, border_width=0.0, mode=RECT):
-    _draw(rect, fill, border or (0, 0, 0, 0), radius,
-          border_width if border else 0.0, mode, None)
+    _shapes.extend((
+        *rect, *fill, *(border or (0, 0, 0, 0)),
+        radius, border_width if border else 0.0, mode, 0.0))
 
 
 def picture(rect, texture, radius=0.0):
     """Draw a texture so that it covers the rectangle."""
     aspect = (texture.width / texture.height) / (rect[2] / rect[3])
     source = (0.5, 0.5, 1 / aspect, 1) if aspect > 1 else (0.5, 0.5, 1, aspect)
-    _draw(rect, (1, 1, 1, 1), source, radius, 0.0, PICTURE, texture)
+    current = _batches[-1][2]
+    start = len(_shapes) // 16
+    _batches.append((start, texture, current))
+    _shapes.extend(
+        (*rect, 1.0, 1.0, 1.0, 1.0, *source, radius, 0.0, PICTURE, 0.0))
+    _batches.append((start + 1, None, current))
+
+
+def _icon_source(name):
+    index = ICONS.index(name)
+    width, height = 1 / _ICON_COLUMNS, 1 / _ICON_ROWS
+    return (index % _ICON_COLUMNS * width,
+            1 - (index // _ICON_COLUMNS + 1) * height, width, height)
+
+
+_ICON_SOURCES = {name: _icon_source(name) for name in ICONS}
 
 
 def icon(name, x, y, size, color):
     """Draw an icon centered at a position."""
-    index = ICONS.index(name)
-    width, height = 1 / _ICON_COLUMNS, 1 / _ICON_ROWS
-    source = (index % _ICON_COLUMNS * width,
-              1 - (index // _ICON_COLUMNS + 1) * height, width, height)
-    _draw((round(x - size / 2), round(y - size / 2), size, size),
-          color, source, 0.0, 0.0, MASK, _res.icons)
+    _shapes.extend((
+        round(x - size / 2), round(y - size / 2), size, size,
+        *color, *_ICON_SOURCES[name], 0.0, 0.0, ICON, 0.0))
 
 
 # -- text ------------------------------------------------------------------
 
 _FONT = 0
-_fitted = {}
 
 
-def text_width(text, size):
+class _Glyphs:
+    """A texture with all texts that were drawn recently.
+
+    Drawing a text with blf takes a draw call and is by far the slowest part
+    of a frame, so each text is drawn only once.
+    """
+
+    WIDTH, HEIGHT = 4096, 2048
+
+    def __init__(self):
+        self.texture = gpu.types.GPUTexture(
+            (self.WIDTH, self.HEIGHT), format='R8')
+        self.buffer = gpu.types.GPUFrameBuffer(color_slots=self.texture)
+        self.clear()
+
+    def clear(self):
+        self.slots = {}    # {(text, size): (x, y, width, height)}
+        self.pending = []  # texts that aren't in the texture yet
+        self.x = self.y = self.line = 0
+        self.is_full = False
+        self.is_empty = True
+        self.is_new = True
+
+    def begin(self):
+        if self.is_full:
+            self.clear()
+        else:
+            self.is_new = False
+
+    def slot(self, string, size):
+        key = (string, size)
+        slot = self.slots.get(key)
+        if slot is None:
+            width = min(int(text_width(string, size)) + 4, self.WIDTH)
+            height = int(size * 1.6) + 2
+            if self.x + width > self.WIDTH:
+                self.x, self.y, self.line = 0, self.y + self.line, 0
+            if self.y + height > self.HEIGHT:
+                # start over in the next frame, with only what is shown then
+                self.is_full = True
+                return None
+            slot = self.slots[key] = (self.x, self.y, width, height)
+            self.pending.append((string, size, self.x, self.y))
+            self.x += width
+            self.line = max(self.line, height)
+        return slot
+
+    def update(self):
+        """Draw the new texts. Return whether there were any."""
+        if not self.pending and not self.is_empty:
+            return False
+        with self.buffer.bind():
+            with gpu.matrix.push_pop(), gpu.matrix.push_pop_projection():
+                gpu.state.viewport_set(0, 0, self.WIDTH, self.HEIGHT)
+                gpu.state.scissor_set(0, 0, self.WIDTH, self.HEIGHT)
+                gpu.matrix.load_identity()
+                gpu.matrix.load_projection_matrix(pixel_matrix(
+                    self.WIDTH, self.HEIGHT))
+                if self.is_empty:
+                    self.buffer.clear(color=(0.0, 0.0, 0.0, 0.0))
+                    self.is_empty = False
+                gpu.state.blend_set('ALPHA')
+                blf.color(_FONT, 1.0, 1.0, 1.0, 1.0)
+                for string, size, x, y in self.pending:
+                    blf.size(_FONT, size)
+                    blf.position(_FONT, x + 2, y + _baseline(size), 0)
+                    blf.draw(_FONT, string)
+        self.pending.clear()
+        return True
+
+
+def pixel_matrix(width, height):
+    """A projection matrix for coordinates in pixels."""
+    return Matrix(((2 / width, 0, 0, -1), (0, 2 / height, 0, -1),
+                   (0, 0, 1, 0), (0, 0, 0, 1)))
+
+
+def _baseline(size):
+    return int(size * 0.45) + 1
+
+
+@lru_cache(maxsize=8192)
+def text_width(string, size):
     blf.size(_FONT, size)
-    return blf.dimensions(_FONT, text)[0]
+    return blf.dimensions(_FONT, string)[0]
 
 
-def fit(text, size, width):
+@lru_cache(maxsize=4096)
+def fit(string, size, width):
     """Shorten a text in the middle so that it fits."""
-    key = (text, round(size, 1), int(width))
-    if key in _fitted:
-        return _fitted[key]
-    result = text
-    if text_width(text, size) > width:
-        low, high = 0, len(text)
-        while low < high:
-            middle = (low + high + 1) // 2
-            head = (middle + 1) // 2
-            tail = middle - head
-            short = text[:head] + "\u2026" + (text[-tail:] if tail else "")
-            if text_width(short, size) <= width:
-                low = middle
-            else:
-                high = middle - 1
-        head = (low + 1) // 2
-        tail = low - head
-        result = text[:head] + "\u2026" + (text[-tail:] if tail else "")
-    if len(_fitted) > 5000:
-        _fitted.clear()
-    _fitted[key] = result
-    return result
+    if text_width(string, size) <= width:
+        return string
+    low, high = 0, len(string)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if text_width(_shorten(string, middle), size) <= width:
+            low = middle
+        else:
+            high = middle - 1
+    return _shorten(string, low)
+
+
+def _shorten(string, length):
+    head = (length + 1) // 2
+    tail = length - head
+    return string[:head] + "\u2026" + (string[-tail:] if tail else "")
 
 
 def text(string, x, y, size, color, align='LEFT'):
     """Draw a text that is vertically centered at a position."""
-    blf.size(_FONT, size)
+    if not string:
+        return
+    slot = _res.glyphs.slot(string, size)
+    if slot is None:
+        return
     if align != 'LEFT':
-        width = blf.dimensions(_FONT, string)[0]
+        width = text_width(string, size)
         x -= width if align == 'RIGHT' else width / 2
-    blf.color(_FONT, *color)
-    blf.position(_FONT, round(x), round(y - size * 0.36), 0)
-    blf.draw(_FONT, string)
+    left, bottom, width, height = slot
+    across, up = 1 / _Glyphs.WIDTH, 1 / _Glyphs.HEIGHT
+    _shapes.extend((
+        round(x) - 2, round(y - size * 0.36) - _baseline(size),
+        width, height, *color,
+        left * across, bottom * up, width * across, height * up,
+        0.0, 0.0, TEXT, 0.0))
 
 
-def scissor(region, rect):
-    """Limit drawing to a part of the region, or to all of it."""
-    # scissors are relative to the framebuffer of the region
-    x, y, width, height = rect or (0, 0, region.width, region.height)
-    gpu.state.scissor_set(
-        int(x), int(y), max(int(width), 1), max(int(height), 1))
+def is_incomplete():
+    """True if a text was left out, so another redraw is needed."""
+    # not if there are too many texts for one frame, as it wouldn't help
+    return _res.glyphs.is_full and not _res.glyphs.is_new
 
 
 def ui_scale():

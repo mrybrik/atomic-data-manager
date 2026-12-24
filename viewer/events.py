@@ -6,6 +6,7 @@
 import bpy
 
 from . import canvas
+from . import drag
 from . import draw
 from . import state
 
@@ -21,14 +22,14 @@ class ViewerOperator:
             and context.region.type == 'WINDOW'
 
 
-def run(operator, report):
+def run(operator, report, **properties):
     """Call another operator so that it can be undone."""
     module, _, name = operator.partition(".")
     function = getattr(getattr(bpy.ops, module), name)
     if not function.poll():
         return
     try:
-        function('INVOKE_DEFAULT', True)
+        function('INVOKE_DEFAULT', True, **properties)
     except RuntimeError as error:
         report({'WARNING'}, str(error).strip())
 
@@ -85,6 +86,9 @@ class ATOMIC_OT_viewer_click(ViewerOperator, bpy.types.Operator):
             else:
                 _select_item(
                     hit.value, event.shift, event.ctrl or event.oskey)
+                if not (event.shift or event.ctrl or event.oskey) \
+                        and settings.category in drag.DRAGGABLE:
+                    run("atomic.viewer_drag_item", self.report, uid=hit.value)
         elif hit.action == 'BACKGROUND':
             state.select(())
         elif hit.action == 'CATEGORY':

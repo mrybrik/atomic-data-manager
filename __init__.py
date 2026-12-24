@@ -17,11 +17,11 @@ bl_info = {
     "name": "Atomic Data Manager",
     "author": "Remington Creative, mrybrik, Claude",
     "blender": (5, 2, 0),
-    "version": (1, 2, 1),
+    "version": (1, 3, 0),
     "location": "Properties > Scene",
     "category": "Scene",
     "description": "Find, inspect and clean unused data and missing files",
-    "doc_url": "https://github.com/grantwilk/atomic-data-manager",
+    "doc_url": "https://github.com/mrybrik/atomic-data-manager",
 }
 
 

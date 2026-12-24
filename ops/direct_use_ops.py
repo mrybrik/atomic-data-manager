@@ -52,6 +52,10 @@ classes = [
         "clean", CleanDialog, "all", "Clean All",
         "Remove all unused data-blocks from all categories",
         data.CATEGORIES),
+    _make_operator(
+        "clean", CleanDialog, "viewer", "Clean All",
+        "Remove all unused data-blocks, including meshes",
+        data.VIEWER_CATEGORIES),
 ]
 
 for _category in data.CATEGORIES:
@@ -60,6 +64,8 @@ for _category in data.CATEGORIES:
         "Nuke " + _category.label,
         "Remove all {} from this project".format(_category.label.lower()),
         (_category,)))
+
+for _category in data.VIEWER_CATEGORIES:
     classes.append(_make_operator(
         "clean", CleanDialog, _category.key,
         "Clean " + _category.label,

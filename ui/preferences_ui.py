@@ -104,10 +104,6 @@ class ATOMIC_PT_preferences_panel(bpy.types.AddonPreferences):
         if item:
             row.prop(item, "type", text="", full_event=True)
 
-        col.operator(
-            "wm.url_open", text="Support Remington Creative", icon='FUND',
-        ).url = "https://remingtoncreative.com/support/"
-
 
 def register():
     bpy.utils.register_class(ATOMIC_PT_preferences_panel)

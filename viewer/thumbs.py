@@ -7,19 +7,21 @@ They are kept in memory only. Previews that have to be rendered for this are
 removed from the data-blocks again, as they'd make the blend file larger.
 """
 
+import time
+
 import bpy
 import gpu
 import numpy
 from gpu_extras.presets import draw_texture_2d
-from mathutils import Matrix
 
 from .. import config
 from ..stats import missing
 from . import draw
+from . import meshes
 from . import state
 
 SIZE = 256
-PER_REDRAW = 3
+BUDGET = 0.06  # seconds per redraw to make thumbnails
 ATTEMPTS = 4
 RENDERED = {'MATERIAL', 'WORLD', 'LIGHT', 'TEXTURE'}
 
@@ -80,28 +82,27 @@ def _image_texture(image):
     scale = min(SIZE / max(source.width, source.height), 1.0)
     width = max(round(source.width * scale), 1)
     height = max(round(source.height * scale), 1)
-    offscreen = gpu.types.GPUOffScreen(width, height, format='RGBA8')
+    texture = gpu.types.GPUTexture((width, height), format='RGBA8')
     try:
-        with offscreen.bind():
+        with gpu.types.GPUFrameBuffer(color_slots=texture).bind():
             with gpu.matrix.push_pop(), gpu.matrix.push_pop_projection():
+                gpu.state.viewport_set(0, 0, width, height)
+                gpu.state.scissor_set(0, 0, width, height)
                 gpu.matrix.load_identity()
-                gpu.matrix.load_projection_matrix(Matrix((
-                    (2 / width, 0, 0, -1), (0, 2 / height, 0, -1),
-                    (0, 0, 1, 0), (0, 0, 0, 1))))
+                gpu.matrix.load_projection_matrix(
+                    draw.pixel_matrix(width, height))
                 gpu.state.blend_set('NONE')
                 draw_texture_2d(
                     source, (0, 0), width, height,
                     is_scene_linear_with_rec709_srgb_target=True)
-            buffer = gpu.state.active_framebuffer_get().read_color(
-                0, 0, width, height, 4, 0, 'FLOAT')
     finally:
-        offscreen.free()
         image.gl_free()
-    pixels = numpy.array(buffer, dtype=numpy.float32)
-    return draw.make_texture(pixels.reshape(height, width, 4))
+    return texture
 
 
 def _make(item):
+    if item.id_type == 'MESH':
+        return meshes.render(item)
     if item.id_type == 'IMAGE':
         if missing.uses_file(item) and not item.is_dirty \
                 and item.source != 'TILED':
@@ -118,12 +119,14 @@ def _make(item):
     return None
 
 
-def get(item):
-    """Return the thumbnail of a data-block or None. For use in draw()."""
-    uid = item.session_uid
-    if uid not in _textures and item not in _requested:
-        _requested.append(item)
-    return _textures.get(uid)
+def get(uid):
+    """Return (texture or None, whether it's known) of a data-block."""
+    return _textures.get(uid), uid in _textures
+
+
+def request(item):
+    """Ask for a thumbnail, which is made after the redraw."""
+    _requested.append(item)
 
 
 def make_requested():
@@ -136,7 +139,8 @@ def make_requested():
         return False
     viewport = gpu.state.viewport_get()
     scissor = gpu.state.scissor_get()
-    for item in _requested[:PER_REDRAW]:
+    end = time.perf_counter() + BUDGET
+    for item in _requested:
         uid = item.session_uid
         try:
             if uid in _pixels:
@@ -146,6 +150,8 @@ def make_requested():
         except (RuntimeError, ValueError, KeyError) as error:
             print("Atomic: no thumbnail of {}: {}".format(item.name, error))
             _textures[uid] = None
+        if time.perf_counter() > end:
+            break
     # don't keep references, as the data may be gone until the next redraw
     _requested.clear()
     gpu.state.viewport_set(*viewport)
@@ -187,10 +193,9 @@ def pump():
         return True
     if _rendering:
         _finish()
-    available = state.items()
     while _wanted:
         uid = _wanted.pop(0)
-        item = available.get(uid)
+        item = state.find(uid)
         if item is None:
             # of another category: ask for it again when it's shown
             _textures.pop(uid, None)

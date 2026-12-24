@@ -9,6 +9,9 @@ import bpy
 
 from .. import data
 
+# a dialog with thousands of labels would be slow and larger than the screen
+MAX_ITEMS = 80
+
 
 def box_list(layout, title=None, items=(), columns=2, icon='NONE'):
     """Draw an optional title and a box with a list of items.
@@ -27,9 +30,11 @@ def box_list(layout, title=None, items=(), columns=2, icon='NONE'):
         return
 
     flow = box.column_flow(columns=columns)
-    for item in items:
+    for item in items[:MAX_ITEMS]:
         text, item_icon = (item, icon) if isinstance(item, str) else item
         flow.label(text=text, icon=item_icon, translate=False)
+    if len(items) > MAX_ITEMS:
+        box.label(text="and {} more".format(len(items) - MAX_ITEMS))
 
 
 def inspect_header(layout, atom, category):

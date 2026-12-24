@@ -7,12 +7,14 @@ Everything is drawn from scratch on each redraw. Whatever can be clicked is
 recorded as a Hit, which is all that events.py knows about the layout.
 """
 
+from functools import cached_property
 from typing import NamedTuple
 
 import bpy
 
 from .. import data
 from . import draw
+from . import meshes
 from . import state
 from . import thumbs
 
@@ -45,6 +47,7 @@ CATEGORY_COLORS = {
     "images": _hex("E88BC4"),
     "lights": _hex("FFE38A"),
     "materials": _hex("FF9670"),
+    "meshes": _hex("A9C1CC"),
     "node_groups": _hex("7FD99A"),
     "particles": _hex("8FB4FF"),
     "textures": _hex("C6A2FF"),
@@ -84,6 +87,22 @@ def _usable_width(area, region):
     return region.width
 
 
+def draw_tag(label, x, y, valid=True):
+    """Draw what is being dragged next to the mouse."""
+    scale = draw.ui_scale()
+    size, height = round(12 * scale), round(26 * scale)
+    width = draw.text_width(label, size) + 20 * scale
+    left, bottom = round(x + 14 * scale), round(y - height - 8 * scale)
+    if left + width > bpy.context.region.width:
+        left = round(x - width - 8 * scale)
+    bottom = max(bottom, 0)
+    draw.shape((left, bottom, round(width), height),
+               _alpha(BACKGROUND, 0.92), 7 * scale,
+               ACCENT if valid else WARNING, max(scale, 1.0))
+    draw.text(label, left + 10 * scale, bottom + height / 2, size,
+              TEXT if valid else WARNING)
+
+
 class Canvas:
     def __init__(self, area, region):
         self.region = region
@@ -96,6 +115,11 @@ class Canvas:
         self.hint = ""
         self.settings = state.settings()
         self.category = state.category()
+
+    @cached_property
+    def items(self):
+        # only needed until all thumbnails are made
+        return state.items()
 
     def u(self, value):
         return round(value * self.scale)
@@ -169,7 +193,6 @@ class Canvas:
     def draw(self):
         u = self.u
         draw.begin()
-        draw.scissor(self.region, None)
         draw.shape((0, 0, self.region.width, self.height), BACKGROUND)
         self.hit((0, 0, self.width, self.height), 'BACKGROUND')
 
@@ -182,13 +205,16 @@ class Canvas:
         body = (left, bottom, right - left, top - header - bottom)
         if body[2] > u(60) and body[3] > u(20):
             geometry[self.key] = body
-            draw.scissor(self.region, body)
+            draw.clip(body)
             self.draw_items(body)
-            draw.scissor(self.region, None)
+            draw.clip()
 
         self.draw_header(left, top, right - left, header)
         self.draw_navigation(nav, top)
         self.draw_status(left, right - left, bottom)
+        if state.snap.dragging:
+            draw_tag(*state.snap.dragging)
+        draw.end()
         _hits[self.key] = self.hits
 
     def draw_navigation(self, width, top):
@@ -205,7 +231,7 @@ class Canvas:
             draw.text("Data Viewer", u(48), y - u(9), u(10.5), TEXT_FAINT)
 
         y = top - u(80)
-        for category in data.CATEGORIES:
+        for category in data.VIEWER_CATEGORIES:
             active = category == self.category
             rect = (u(8), y - u(16), width - u(16), u(32))
             total = state.snap.totals.get(category.key, 0)
@@ -238,7 +264,7 @@ class Canvas:
 
         # what affects all categories
         entries = (
-            ("Clean All", 'broom', "atomic.clean_all",
+            ("Clean All", 'broom', "atomic.clean_viewer",
              "Remove the unused data-blocks of all categories"),
             ("Missing Files", 'warning', "atomic.detect_missing",
              "Find, reload or replace missing files"),
@@ -481,20 +507,14 @@ class Canvas:
         top = bottom + height - margin + round(state.snap.scroll)
         first = max(int((state.snap.scroll - margin) // step), 0)
         last = min(int((state.snap.scroll + height) // step) + 1, lines)
-        available = state.items()
-        draw_cell = self.draw_card if columns > 1 or \
-            self.settings.layout == 'GRID' else self.draw_line
+        draw_cell = self.draw_card if self.settings.layout == 'GRID' \
+            else self.draw_line
         for index in range(first * columns, min(last * columns, len(rows))):
             line, column = divmod(index, columns)
-            item = available.get(rows[index].uid)
-            if item is None:
-                # removed since the last scan
-                state.snap.token = None
-                continue
             draw_cell(
                 (left + margin + column * (cell_width + gap),
                  top - line * step - cell_height, cell_width, cell_height),
-                rows[index], item)
+                rows[index])
 
         if state.snap.scroll_max:
             track = height - u(8)
@@ -526,14 +546,22 @@ class Canvas:
         draw.text(draw.fit(detail, u(11.5), size), x, y - u(34), u(11.5),
                   TEXT_FAINT, 'CENTER')
 
-    def draw_thumbnail(self, rect, item, radius):
+    def draw_thumbnail(self, rect, uid, radius):
         key = self.category.key
         color = CATEGORY_COLORS[key]
-        texture = thumbs.get(item)
+        texture, is_known = thumbs.get(uid)
         if texture:
             draw.shape(rect, FIELD, radius)
             draw.picture(rect, texture, radius)
-        elif key == "materials":
+            return
+
+        item = self.items.get(uid)
+        if item is None:
+            state.snap.token = None  # removed since the last scan
+            return
+        if not is_known:
+            thumbs.request(item)
+        if key == "materials":
             draw.shape(rect, FIELD, radius)
             draw.shape(rect, material_color(item), radius, mode=draw.SPHERE)
         elif key == "worlds":
@@ -544,6 +572,11 @@ class Canvas:
             draw.shape(rect, _alpha(color, 0.03), radius)
             draw.icon(key, rect[0] + rect[2] / 2, rect[1] + rect[3] / 2,
                       min(rect[2], rect[3]) * 0.5, _alpha(color, 0.9))
+
+    def item_hint(self, row):
+        if self.category.key in {"materials", "meshes"}:
+            return row.name + "   \u2014   drag it to the 3D View"
+        return row.name
 
     def states(self, row):
         """Icons and colors of what is special about a data-block."""
@@ -556,11 +589,11 @@ class Canvas:
         if row.fake:
             yield 'shield', ACCENT
 
-    def draw_card(self, rect, row, item):
+    def draw_card(self, rect, row):
         u = self.u
         x, y, width, height = rect
         selected = row.uid in state.snap.selection
-        hovered = self.hit(rect, 'ITEM', row.uid, row.name)
+        hovered = self.hit(rect, 'ITEM', row.uid, self.item_hint(row))
         line = max(self.scale, 1.0)
         draw.shape(rect, CARD_HOVER if hovered or selected else CARD, u(10),
                    ACCENT if selected else STROKE,
@@ -568,7 +601,7 @@ class Canvas:
 
         pad = u(6)
         picture = (x + pad, y + u(48), width - 2 * pad, height - u(48) - pad)
-        self.draw_thumbnail(picture, item, u(6))
+        self.draw_thumbnail(picture, row.uid, u(6))
 
         # states on the picture
         icon_x = x + width - pad - u(15)
@@ -595,18 +628,18 @@ class Canvas:
         draw.text(draw.fit(row.info, u(10.5), space - used), x + u(10),
                   y + u(15), u(10.5), TEXT_FAINT)
 
-    def draw_line(self, rect, row, item):
+    def draw_line(self, rect, row):
         u = self.u
         x, y, width, height = rect
         middle = y + height / 2
         selected = row.uid in state.snap.selection
-        hovered = self.hit(rect, 'ITEM', row.uid, row.name)
+        hovered = self.hit(rect, 'ITEM', row.uid, self.item_hint(row))
         line = max(self.scale, 1.0)
         draw.shape(rect, CARD_HOVER if hovered or selected else CARD, u(8),
                    ACCENT if selected else None, line * 1.5)
         size = height - u(8)
-        self.draw_thumbnail((x + u(5), y + u(4), size * 4 // 3, size), item,
-                            u(4))
+        self.draw_thumbnail((x + u(5), y + u(4), size * 4 // 3, size),
+                            row.uid, u(4))
 
         right = x + width - u(12)
         if row.unused:
@@ -671,7 +704,7 @@ def _draw():
     if state.snap.token is None:
         state.refresh()
     Canvas(context.area, context.region).draw()
-    if thumbs.make_requested():
+    if thumbs.make_requested() or draw.is_incomplete():
         _redraw_soon()
 
 
@@ -696,3 +729,4 @@ def unregister():
     hover.clear()
     geometry.clear()
     draw.free()
+    meshes.free()

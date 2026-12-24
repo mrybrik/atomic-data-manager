@@ -11,7 +11,9 @@ from bpy_extras.io_utils import ImportHelper
 from .. import data
 from ..ops.main_ops import RemoveDialog
 from ..stats import users
+from . import scene
 from . import state
+from . import thumbs
 
 
 class SelectionOperator:
@@ -67,7 +69,6 @@ class ATOMIC_OT_viewer_refresh(bpy.types.Operator):
     bl_label = "Refresh"
 
     def execute(self, context):
-        from . import thumbs
         thumbs.clear()
         state.invalidate()
         return {'FINISHED'}
@@ -96,7 +97,7 @@ class ATOMIC_OT_viewer_add(bpy.types.Operator):
     )
     use: bpy.props.BoolProperty(
         name="Use in Scene",
-        description="Add a light object or set the world of the scene",
+        description="Add an object, or set the world of the scene",
         default=False,
         options={'SKIP_SAVE'},
     )
@@ -111,6 +112,10 @@ class ATOMIC_OT_viewer_add(bpy.types.Operator):
         name="Generated Type",
         items=[('BLANK', "Blank", ""), ('UV_GRID', "UV Grid", ""),
                ('COLOR_GRID', "Color Grid", "")])
+    shape: bpy.props.EnumProperty(
+        name="Shape",
+        items=[(key, label, "", icon, index) for index, (
+            key, (label, icon, _create)) in enumerate(scene.SHAPES.items())])
     light_type: bpy.props.EnumProperty(
         name="Type", items=_enum_items("Light"))
     texture_type: bpy.props.EnumProperty(
@@ -140,12 +145,14 @@ class ATOMIC_OT_viewer_add(bpy.types.Operator):
                 layout.prop(self, "color")
         elif key == "lights":
             layout.prop(self, "light_type")
+        elif key == "meshes":
+            layout.prop(self, "shape")
         elif key == "textures":
             layout.prop(self, "texture_type")
         elif key == "node_groups":
             layout.prop(self, "tree_type")
 
-        if key in {"lights", "worlds"}:
+        if key in {"lights", "meshes", "worlds"}:
             layout.prop(self, "use")
         if key != "collections":
             layout.prop(self, "keep")
@@ -172,6 +179,15 @@ class ATOMIC_OT_viewer_add(bpy.types.Operator):
                 obj = bpy.data.objects.new(name, item)
                 obj.location = context.scene.cursor.location
                 context.scene.collection.objects.link(obj)
+        elif key == "meshes":
+            item = scene.new_mesh(name, self.shape)
+            if self.use:
+                if scene.is_editing(context.window):
+                    self.report({'WARNING'}, "Objects can only be added in "
+                                "Object Mode. Added the mesh without one")
+                else:
+                    scene.add_object(
+                        context.window, item, context.scene.cursor.location)
         elif key == "textures":
             item = bpy.data.textures.new(name, self.texture_type)
         elif key == "node_groups":
@@ -289,7 +305,12 @@ class ATOMIC_OT_viewer_delete(
             box.label(text="{} of them in use!".format(self.used),
                       icon='ERROR')
         super().draw(context)
-        if state.category().key == "collections":
+        key = state.category().key
+        if key == "meshes" and self.used:
+            self.layout.label(
+                text="The objects that use them are removed as well",
+                icon='INFO')
+        elif key == "collections":
             self.layout.label(
                 text="Their objects are moved to the parent collection",
                 icon='INFO')
@@ -454,7 +475,7 @@ class ATOMIC_OT_viewer_use(bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         return state.snap.active and state.category().key in {
-            "materials", "lights", "worlds", "node_groups"}
+            "materials", "lights", "meshes", "worlds", "node_groups"}
 
     def execute(self, context):
         item = state.active()
@@ -469,17 +490,12 @@ class ATOMIC_OT_viewer_use(bpy.types.Operator):
         for obj in context.view_layer.objects.selected:
             if not obj.is_editable:
                 continue
-            if item.id_type == 'LIGHT' and obj.type == 'LIGHT':
+            if item.id_type in {'LIGHT', 'MESH'} \
+                    and obj.type == item.id_type and obj.mode == 'OBJECT':
                 obj.data = item
-            elif item.id_type == 'MATERIAL' and \
-                    hasattr(obj.data, "materials"):
-                if obj.material_slots:
-                    obj.material_slots[obj.active_material_index] \
-                        .material = item
-                elif obj.data.is_editable:
-                    obj.data.materials.append(item)
-                else:
-                    continue
+            elif item.id_type == 'MATERIAL' \
+                    and not scene.material_problem(obj, item):
+                scene.assign_material(obj, item)
             elif item.id_type == 'NODETREE' and item.type == 'GEOMETRY':
                 modifier = obj.modifiers.new(item.name, 'NODES')
                 if modifier is None:
@@ -505,11 +521,12 @@ class ATOMIC_OT_viewer_select_users(SelectionOperator, bpy.types.Operator):
 
     def execute(self, context):
         objects = set()
-        for item in state.selected():
-            if item.id_type == 'COLLECTION':
+        items = state.selected()
+        if state.category().key == "collections":
+            for item in items:
                 objects.update(item.all_objects)
-            else:
-                objects.update(users.using_objects(item))
+        else:
+            objects = users.using_objects(items)
         layer_objects = context.view_layer.objects
         objects = [obj for obj in objects
                    if obj.name in layer_objects and obj.visible_get()]
@@ -543,8 +560,6 @@ class ATOMIC_OT_viewer_image_file(bpy.types.Operator):
             properties.action].description
 
     def execute(self, context):
-        from . import thumbs
-
         image = state.active()
         if image is None or image.id_type != 'IMAGE':
             return {'CANCELLED'}

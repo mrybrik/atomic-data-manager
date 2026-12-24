@@ -64,6 +64,11 @@ class ATOMIC_PT_viewer_item(ViewerPanel, bpy.types.Panel):
 ATOMIC_USE = bpy.ops.atomic.viewer_use
 
 
+def _first_node(item, node_type):
+    nodes = item.node_tree.nodes if item.node_tree else ()
+    return next((node for node in nodes if node.type == node_type), None)
+
+
 class ATOMIC_PT_viewer_properties(ViewerPanel, bpy.types.Panel):
     bl_idname = "ATOMIC_PT_viewer_properties"
     bl_label = "Properties"
@@ -128,9 +133,7 @@ class ATOMIC_PT_viewer_properties(ViewerPanel, bpy.types.Panel):
         layout.prop(item, "use_shadow", text="Cast Shadow")
 
     def draw_material(self, layout, item):
-        node = next(
-            (n for n in item.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'),
-            None) if item.node_tree else None
+        node = _first_node(item, 'BSDF_PRINCIPLED')
         if node:
             col = layout.column()
             for name in ("Base Color", "Metallic", "Roughness", "IOR",
@@ -148,6 +151,26 @@ class ATOMIC_PT_viewer_properties(ViewerPanel, bpy.types.Panel):
         col.prop(item, "diffuse_color", text="Color")
         self.props(layout, item, "surface_render_method",
                    "use_backface_culling", "pass_index")
+
+    def draw_mesh(self, layout, item):
+        col = layout.column(align=True)
+        for name in ("Vertices", "Edges", "Polygons"):
+            col.label(text="{}: {:,}".format(
+                name, len(getattr(item, name.lower()))))
+        for name, values in (
+                ("UV Maps", item.uv_layers),
+                ("Color Attributes", item.color_attributes),
+                ("Shape Keys", item.shape_keys.key_blocks
+                 if item.shape_keys else ())):
+            if len(values):
+                col.label(text="{}: {}".format(name, len(values)))
+        if item.materials:
+            col = layout.column(align=True)
+            col.label(text="Materials")
+            for material in item.materials:
+                col.label(
+                    text=material.name_full if material else "Empty Slot",
+                    icon='MATERIAL', translate=False)
 
     def draw_nodetree(self, layout, item):
         layout.label(text="{} nodes, {} links".format(
@@ -184,9 +207,7 @@ class ATOMIC_PT_viewer_properties(ViewerPanel, bpy.types.Panel):
                    "contrast", "saturation")
 
     def draw_world(self, layout, item):
-        node = next(
-            (n for n in item.node_tree.nodes if n.type == 'BACKGROUND'),
-            None) if item.node_tree else None
+        node = _first_node(item, 'BACKGROUND')
         if node:
             for name in ("Color", "Strength"):
                 socket = node.inputs[name]

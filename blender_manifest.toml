@@ -1,13 +1,13 @@
 schema_version = "1.0.0"
 
 id = "atomic_data_manager"
-version = "1.2.1"
+version = "1.3.0"
 name = "Atomic Data Manager"
 tagline = "Find, inspect and clean unused data and missing files"
 maintainer = "mrybrik & Claude"
 type = "add-on"
 
-website = "https://github.com/grantwilk/atomic-data-manager"
+website = "https://github.com/mrybrik/atomic-data-manager"
 tags = ["Scene", "Material", "System"]
 
 blender_version_min = "5.2.0"

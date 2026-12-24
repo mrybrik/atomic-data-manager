@@ -29,10 +29,28 @@
 ## Added
 
 - The data viewer (1.2.0).
+- Drag materials and meshes from the viewer into the scene (1.3.0).
+- Meshes in the viewer, with thumbnails (1.3.0).
 - *Search for Missing Files* and *Specify Replacement File*, which were only
   placeholders.
 
 ## Removed
 
 - The updater: it would have replaced this version with the original.
-- The recurring "Support Me" popup. The link is in the preferences.
+- The recurring "Support Me" popup, and the link in the preferences (1.3.0):
+  the website doesn't exist anymore.
+
+## Faster (1.3.0)
+
+Measured in Blender 5.2.6 with 5000 materials and 5000 meshes, without a
+graphics card:
+
+| Data viewer | 1.2.1 | 1.3.0 |
+| --- | --- | --- |
+| Redraw, time that blocks Blender | 40 ms | 5 ms |
+| Redraw, including the drawing itself | 45 ms | 24 ms |
+| Update after a change of the data | 190 ms | 90 ms |
+
+- The viewer is drawn with one draw call, plus one for each thumbnail. It took
+  one for each shape and each text before.
+- Dialogs with very long lists show the first 80 names of each category.

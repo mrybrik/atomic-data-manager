@@ -128,7 +128,7 @@ class ATOMIC_OT_select_all(bpy.types.Operator):
     bl_label = "Select All"
 
     def execute(self, context):
-        set_selection(context, data.BY_KEY)
+        set_selection(context, {c.key for c in data.CATEGORIES})
         return {'FINISHED'}
 
 

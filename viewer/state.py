@@ -11,7 +11,7 @@ import re
 from typing import NamedTuple
 
 import bpy
-from bpy.app.handlers import persistent
+import numpy
 
 from .. import config
 from .. import data
@@ -32,6 +32,7 @@ FILTERS = (
 
 class Row(NamedTuple):
     uid: int
+    key: tuple  # name and library path, to look up the data-block
     name: str
     info: str
     users: int
@@ -48,7 +49,7 @@ class Snapshot:
 
     def __init__(self):
         self.token = None       # identifies the state of the data
-        self.rows = []          # all rows of the active category
+        self.rows = {}          # {uid: row} of the active category
         self.counts = {}        # {filter: number of rows that pass it}
         self.totals = {}        # {category key: number of data-blocks}
         self.unused = {}        # {category key: number of unused ones}
@@ -62,6 +63,7 @@ class Snapshot:
         self.scroll_max = 0.0
         self.columns = 1        # of the grid, for the arrow keys
         self.typing = False     # the search field has the focus
+        self.dragging = None    # (name, x, y) of what is dragged
         self.reveal = 0         # uid to scroll to on the next redraw
 
 
@@ -88,7 +90,7 @@ def _category_changed(self, context):
 class ATOMIC_PG_viewer(bpy.types.PropertyGroup):
     category: bpy.props.EnumProperty(
         name="Category",
-        items=[(c.key, c.label, c.label) for c in data.CATEGORIES],
+        items=[(c.key, c.label, c.label) for c in data.VIEWER_CATEGORIES],
         default="materials",
         update=_category_changed,
     )
@@ -153,8 +155,20 @@ def items():
             if not data.is_reserved(item)}
 
 
+def find(uid):
+    """Return the data-block with that session_uid or None."""
+    row = snap.rows.get(uid)
+    if row is None:
+        return None
+    # much faster than going through all of them, but it may be renamed
+    item = category().data.get(row.key)
+    if item is not None and item.session_uid == row.uid:
+        return item
+    return items().get(row.uid)
+
+
 def active():
-    return items().get(snap.active)
+    return find(snap.active)
 
 
 def selected():
@@ -188,55 +202,60 @@ def info(item):
         return "  ".join(parts)
     if kind == 'COLLECTION':
         return "{} objects".format(len(item.all_objects))
-    if kind == 'MATERIAL':
+    if kind in {'MATERIAL', 'WORLD'}:
         return "{} nodes".format(
             len(item.node_tree.nodes) if item.node_tree else 0)
-    if kind == 'LIGHT':
+    if kind in {'LIGHT', 'TEXTURE'}:
         return item.bl_rna.properties["type"].enum_items[item.type].name
+    if kind == 'MESH':
+        return "{:,} faces".format(len(item.polygons))
     if kind == 'NODETREE':
         return "{}  {} nodes".format(item.type.title(), len(item.nodes))
     if kind == 'PARTICLE':
         return "{}  {}".format(item.type.title(), item.count)
-    if kind == 'TEXTURE':
-        return item.bl_rna.properties["type"].enum_items[item.type].name
-    if kind == 'WORLD':
-        return "{} nodes".format(
-            len(item.node_tree.nodes) if item.node_tree else 0)
     return ""
 
 
 # -- snapshot --------------------------------------------------------------
 
+def _numbers(datablocks, name):
+    values = numpy.empty(len(datablocks), numpy.int32)
+    datablocks.foreach_get(name, values)
+    return values.tobytes()
+
+
 def _make_token():
+    """Return something that changes if what is shown changes."""
+    datablocks = category().data
     return (
         settings().category,
         config.include_fake_users(),
-        tuple(
-            (len(c.data), sum(item.users for item in c.data))
-            for c in data.CATEGORIES),
-        tuple(
-            (item.session_uid, item.name_full, item.use_fake_user)
-            for item in category().data),
+        [_numbers(c.data, "users") for c in data.VIEWER_CATEGORIES],
+        _numbers(datablocks, "session_uid"),
+        [item.name_full for item in datablocks],
     )
 
 
 def _scan():
+    active_category = category()
     user_map = bpy.data.user_map()
     unused_uids = set()
-    for c in data.CATEGORIES:
+    for c in data.VIEWER_CATEGORIES:
         found = unused.find_unused((c,), user_map)[c.key]
         snap.unused[c.key] = len(found)
-        snap.totals[c.key] = len(data.removable(c))
-        if c == category():
+        snap.totals[c.key] = len(c.data) if c.key != "images" \
+            else len(data.removable(c))
+        if c == active_category:
             unused_uids = {item.session_uid for item in found}
 
     missing_uids = set()
-    if category().key == "images":
+    if active_category.key == "images":
         missing_uids = {item.session_uid for item in missing.images()}
 
-    snap.rows = [
-        Row(
+    snap.rows = {
+        uid: Row(
             uid=uid,
+            key=(item.name, item.library.filepath if item.library else None),
             name=item.name_full,
             info=info(item),
             users=item.users - int(item.use_fake_user),
@@ -245,16 +264,15 @@ def _scan():
             fake=item.use_fake_user,
             linked=item.library is not None,
             asset=item.asset_data is not None,
-            unnamed=unnamed.is_unnamed(item, category().default_names),
+            unnamed=unnamed.is_unnamed(item, active_category.default_names),
         )
         for uid, item in items().items()
-    ]
+    }
     snap.counts = {
-        name: sum(matches(row, name) for row in snap.rows)
+        name: sum(matches(row, name) for row in snap.rows.values())
         for name, _label in FILTERS}
-    available = {row.uid for row in snap.rows}
-    snap.selection &= available
-    if snap.active not in available:
+    snap.selection &= snap.rows.keys()
+    if snap.active not in snap.rows:
         snap.active = snap.anchor = 0
     snap.sections.clear()
     snap.visible_key = None
@@ -287,9 +305,14 @@ def matches(row, name):
     return name == 'ALL' or getattr(row, _FILTER_FIELDS[name])
 
 
+_DIGITS = re.compile(r"([0-9]+)")
+
+
 def _natural(row):
-    return [int(part) if part.isdigit() else part
-            for part in re.split(r"(\d+)", row.name.casefold())]
+    # every second part is a number
+    parts = _DIGITS.split(row.name.casefold())
+    parts[1::2] = map(int, parts[1::2])
+    return parts
 
 
 _SORT_KEYS = {
@@ -308,38 +331,11 @@ def visible():
     if key != snap.visible_key:
         words = s.search.casefold().split()
         snap.visible = sorted(
-            (row for row in snap.rows if matches(row, s.filter)
+            (row for row in snap.rows.values() if matches(row, s.filter)
              and all(word in row.name.casefold() for word in words)),
             key=_SORT_KEYS[s.sort])
         snap.visible_key = key
     return snap.visible
-
-
-# -- updates ---------------------------------------------------------------
-
-def _poll_changes():
-    """Notice changes that were made outside of the viewer."""
-    from . import thumbs
-
-    if not viewer_areas():
-        thumbs.clear()
-        return 1.0
-    if refresh():
-        tag_redraw()
-    return 0.15 if thumbs.pump() else 0.5
-
-
-@persistent
-def _on_load(_filepath=None):
-    from . import thumbs
-
-    snap.__init__()
-    thumbs.clear()
-
-
-@persistent
-def _on_undo(_scene=None, _depsgraph=None):
-    invalidate()
 
 
 def register():
@@ -347,23 +343,9 @@ def register():
     bpy.utils.register_class(AtomicViewerTree)
     bpy.types.WindowManager.atomic_viewer = bpy.props.PointerProperty(
         type=ATOMIC_PG_viewer)
-    bpy.app.handlers.load_post.append(_on_load)
-    bpy.app.handlers.undo_post.append(_on_undo)
-    bpy.app.handlers.redo_post.append(_on_undo)
-    if not bpy.app.background:
-        bpy.app.timers.register(
-            _poll_changes, first_interval=0.5, persistent=True)
 
 
 def unregister():
-    from . import thumbs
-
-    if bpy.app.timers.is_registered(_poll_changes):
-        bpy.app.timers.unregister(_poll_changes)
-    bpy.app.handlers.redo_post.remove(_on_undo)
-    bpy.app.handlers.undo_post.remove(_on_undo)
-    bpy.app.handlers.load_post.remove(_on_load)
-    thumbs.clear()
     # don't leave a window with an undefined editor behind
     for area in viewer_areas():
         area.ui_type = 'ShaderNodeTree'

@@ -12,9 +12,11 @@ from . import state
 from . import actions
 from . import events
 from . import canvas
+from . import drag
 from . import sidebar
+from . import updates
 
-modules = (state, actions, events, canvas, sidebar)
+modules = (state, actions, drag, events, canvas, sidebar, updates)
 
 
 def register():
