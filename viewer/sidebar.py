@@ -9,11 +9,13 @@ from .. import config
 from ..stats import users
 from . import state
 
+CATEGORY = "Atomic"  # name of the tab
+
 
 class ViewerPanel:
     bl_space_type = 'NODE_EDITOR'
     bl_region_type = 'UI'
-    bl_category = "Atomic"
+    bl_category = CATEGORY
 
     @classmethod
     def poll(cls, context):

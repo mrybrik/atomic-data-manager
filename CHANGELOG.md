@@ -34,6 +34,13 @@
 - *Search for Missing Files* and *Specify Replacement File*, which were only
   placeholders.
 
+## Fixed in 1.3.1
+
+- Blender could freeze for seconds, again and again, if images are on a network
+  drive that isn't connected. The panel, the viewer and the check after opening
+  a project look for the files in the background now.
+- The sidebar of a new viewer window opens on the *Atomic* tab.
+
 ## Removed
 
 - The updater: it would have replaced this version with the original.

@@ -131,8 +131,8 @@ move to the parent collection.
 - If the thumbnails make Blender slow, turn off "Render Thumbnails" in the
   add-on preferences. Thumbnails are not saved in the blend file.
 - Thumbnails do not follow later changes. The refresh button makes them again.
-- Tested with Blender 5.2.6 LTS and 5.3.1 on Linux. Windows and macOS are not
-  tested yet.
+- Tested with Blender 5.2 LTS and 5.3 on Windows 11 and Linux. macOS is not tested
+  yet.
 
 ## Authors and license
 

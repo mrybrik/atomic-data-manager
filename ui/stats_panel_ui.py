@@ -59,7 +59,9 @@ class ATOMIC_PT_stats_panel(bpy.types.Panel):
         category = data.BY_ENUM[mode]
         left.label(text="Total: {}".format(len(category.data)))
         if mode == 'IMAGES':
-            left.label(text="Missing: {}".format(len(missing.images())))
+            images, complete = missing.known_images()
+            left.label(text="Missing: {}{}".format(
+                len(images), "" if complete else " (checking\u2026)"))
         right.label(text="Unused: {}".format(unused.count_shallow(category)))
         right.label(text="Unnamed: {}".format(unnamed.count(category)))
 

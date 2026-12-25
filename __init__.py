@@ -17,7 +17,7 @@ bl_info = {
     "name": "Atomic Data Manager",
     "author": "Remington Creative, mrybrik, Claude",
     "blender": (5, 2, 0),
-    "version": (1, 3, 0),
+    "version": (1, 3, 1),
     "location": "Properties > Scene",
     "category": "Scene",
     "description": "Find, inspect and clean unused data and missing files",

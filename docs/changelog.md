@@ -2,6 +2,11 @@
 
 What changed in each release, in short. The version of this guide is in the sidebar. The [full list of changes](https://github.com/mrybrik/atomic-data-manager/blob/blender-5.2/CHANGELOG.md) is on GitHub.
 
+## 1.3.1
+
+- Blender does not freeze anymore when images are on a network drive that is not connected. Atomic checks these files in the background.
+- The sidebar of a new Data Viewer window opens on the **Atomic** tab.
+
 ## 1.3.0
 
 - **Drag and drop:** drag materials and meshes from the Data Viewer into the scene.

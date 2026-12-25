@@ -106,7 +106,8 @@ def _make(item):
     if item.id_type == 'IMAGE':
         if missing.uses_file(item) and not item.is_dirty \
                 and item.source != 'TILED':
-            return _file_texture(item)
+            # don't wait for a drive that isn't connected
+            return _file_texture(item) if missing.file_exists(item) else None
         if item.source in {'GENERATED', 'FILE'}:
             return _image_texture(item)
         return None
@@ -140,8 +141,13 @@ def make_requested():
     viewport = gpu.state.viewport_get()
     scissor = gpu.state.scissor_get()
     end = time.perf_counter() + BUDGET
+    made = False
     for item in _requested:
         uid = item.session_uid
+        if item.id_type == 'IMAGE' and missing.uses_file(item) \
+                and missing.file_exists(item) is None:
+            continue  # the viewer is redrawn when the file has been checked
+        made = True
         try:
             if uid in _pixels:
                 _textures[uid] = draw.make_texture(_pixels.pop(uid))
@@ -156,7 +162,7 @@ def make_requested():
     _requested.clear()
     gpu.state.viewport_set(*viewport)
     gpu.state.scissor_set(*scissor)
-    return True
+    return made
 
 
 def _finish():

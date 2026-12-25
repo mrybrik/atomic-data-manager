@@ -89,9 +89,13 @@ class ATOMIC_OT_detect_missing(bpy.types.Operator):
 def _show_warning():
     # timers run without a window, but a dialog needs one
     windows = bpy.context.window_manager.windows
-    if windows and (missing.images() or missing.libraries()):
+    images, complete = missing.known_images()
+    if not complete:
+        return 0.3  # wait for a slow drive without blocking Blender
+    if windows and (images or missing.libraries()):
         with bpy.context.temp_override(window=windows[0]):
             bpy.ops.atomic.detect_missing('INVOKE_DEFAULT')
+    return None
 
 
 @persistent

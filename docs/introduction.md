@@ -31,10 +31,10 @@ The panel does not touch meshes, because "remove all meshes" would remove every 
 | | |
 |---|---|
 | Blender | 5.2 or newer |
-| Tested on | Blender 5.2.6 LTS and 5.3.1, on Linux |
+| Tested on | Blender 5.2 LTS and 5.3, on Windows 11 and Linux |
 | Price | Free, open source (GPL 3.0 or later) |
 
-> **Note:** Windows and macOS are not tested yet. If something does not work there, please [tell me](https://mrybrik.com/contact/).
+> **Note:** macOS is not tested yet. If something does not work there, please [tell me](https://mrybrik.com/contact/).
 
 ## Terms used in this guide
 

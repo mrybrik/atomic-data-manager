@@ -3,6 +3,7 @@
 
 """Operators of the viewer. They act on the data-blocks selected in it."""
 
+import functools
 import os
 
 import bpy
@@ -12,6 +13,7 @@ from .. import data
 from ..ops.main_ops import RemoveDialog
 from ..stats import users
 from . import scene
+from . import sidebar
 from . import state
 from . import thumbs
 
@@ -33,6 +35,19 @@ def _reveal(items):
         settings.filter = 'ALL'
         settings.search = ""
     state.select(uids, reveal=True)
+
+
+def _show_sidebar_tab(attempts):
+    """Select the tab of the viewer, which exists after the first redraw."""
+    for area in state.viewer_areas():
+        for region in area.regions:
+            if region.type == 'UI':
+                try:
+                    region.active_panel_category = sidebar.CATEGORY
+                except (AttributeError, TypeError):
+                    attempts.append(None)
+                    return 0.05 if len(attempts) < 40 else None
+    return None
 
 
 class ATOMIC_OT_viewer_open(bpy.types.Operator):
@@ -58,6 +73,8 @@ class ATOMIC_OT_viewer_open(bpy.types.Operator):
             space.show_region_header = False
             space.show_region_toolbar = False
             space.show_region_ui = True
+            bpy.app.timers.register(
+                functools.partial(_show_sidebar_tab, []), first_interval=0.05)
 
         state.invalidate()
         return {'FINISHED'}

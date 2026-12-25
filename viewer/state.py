@@ -233,6 +233,7 @@ def _make_token():
         [_numbers(c.data, "users") for c in data.VIEWER_CATEGORIES],
         _numbers(datablocks, "session_uid"),
         [item.name_full for item in datablocks],
+        missing.version if category().key == "images" else None,
     )
 
 
@@ -250,7 +251,8 @@ def _scan():
 
     missing_uids = set()
     if active_category.key == "images":
-        missing_uids = {item.session_uid for item in missing.images()}
+        missing_uids = {
+            item.session_uid for item in missing.known_images()[0]}
 
     snap.rows = {
         uid: Row(
